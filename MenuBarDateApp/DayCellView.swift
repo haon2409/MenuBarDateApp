@@ -3,7 +3,6 @@ import SwiftUI
 struct DayCellView: View {
     let day: DayModel
     @ObservedObject var viewModel: CalendarPopupViewModel
-    @ObservedObject private var tideService = TideService.shared
     
     @State private var isHoveringDollar = false
     
@@ -11,9 +10,8 @@ struct DayCellView: View {
         viewModel.totalExpense(for: day.dateString)
     }
     
-    private var tideData: TideDayData? {
-        guard tideService.isEnabled else { return nil }
-        return tideService.tideData(for: day.dateString)
+    private var dayExpenses: [ExpenseItem] {
+        viewModel.allExpenses[day.dateString] ?? []
     }
     
     private let chartHeight: CGFloat = 18
@@ -85,33 +83,18 @@ struct DayCellView: View {
             
             Spacer(minLength: 0)
             
-            // Biểu đồ triều cường (đáy ô)
-            if let tide = tideData, !tide.data.isEmpty {
-                let currentHourIndex: Int? = {
-                    guard day.isToday else { return nil }
-                    let h = Calendar.current.component(.hour, from: Date())
-                    // labels dạng "0h", "1h", ... khớp index trong data
-                    if let idx = tide.labels.firstIndex(where: { $0 == "\(h)h" }) {
-                        return idx
-                    }
-                    // fallback theo entries
-                    return tide.entries.firstIndex(where: { $0.hour == h })
-                }()
-                
-                TideBarChartView(
-                    levels: tide.data,
-                    labels: tide.labels,
-                    redThreshold: tideService.redThreshold,
-                    yellowThreshold: tideService.yellowThreshold,
-                    height: chartHeight,
-                    highlightedIndex: currentHourIndex
+            // Biểu đồ cột chi tiêu (thay thế triều cường)
+            if !dayExpenses.isEmpty {
+                ExpenseBarChartView(
+                    expenses: dayExpenses,
+                    height: chartHeight
                 )
                 .frame(height: chartHeight)
                 .padding(.horizontal, 2)
                 .padding(.bottom, 2)
             }
         }
-        .frame(height: tideService.isEnabled ? 95 : 75)
+        .frame(height: 95)
         .background(day.isCurrentMonth ? Color(hex: "#2c2f34") : Color(hex: "#222428"))
         .opacity(day.isCurrentMonth ? 1.0 : 0.45)
         .cornerRadius(4)
@@ -141,88 +124,73 @@ struct DayCellView: View {
     }
 }
 
-// MARK: - Tide Bar Chart (dùng chung cho DayCell)
+// MARK: - Expense Bar Chart (7 slot cố định + Ngưỡng)
 
-struct TideBarChartView: View {
-    let levels: [Double]
-    var labels: [String] = []
-    let redThreshold: Double
-    let yellowThreshold: Double
+struct ExpenseBarChartView: View {
+    let expenses: [ExpenseItem]
     let height: CGFloat
-    var highlightedIndex: Int? = nil   // cột giờ hiện tại → gạch chéo
+    
+    @ObservedObject private var config = ExpenseTypeConfig.shared
+    
+    private var totals: [ExpenseType: Int] {
+        var dict: [ExpenseType: Int] = [:]
+        for exp in expenses {
+            dict[exp.type, default: 0] += exp.amount
+        }
+        return dict
+    }
     
     var body: some View {
         GeometryReader { geo in
-            let count = max(levels.count, 1)
-            let barWidth = geo.size.width / CGFloat(count)
-            let maxLevel = max(redThreshold, levels.max() ?? redThreshold)
+            let types = config.orderedTypes
+            let barWidth = geo.size.width / 7
+            let threshold = max(config.barThreshold, 1)
             
             HStack(alignment: .bottom, spacing: 0) {
-                ForEach(Array(levels.enumerated()), id: \.offset) { idx, level in
-                    let ratio = maxLevel > 0 ? min(1.0, level / maxLevel) : 0
-                    let h = max(1, ratio * height)
-                    let isHighlight = highlightedIndex == idx
-                    let hourLabel = idx < labels.count ? labels[idx] : "\(idx)h"
-                    let tooltip = "\(hourLabel): \(formatLevel(level))m"
+                ForEach(types, id: \.self) { type in
+                    let amount = totals[type] ?? 0
                     
                     ZStack(alignment: .bottom) {
-                        // Vùng hit full height để dễ hover
                         Color.clear
                             .frame(width: barWidth, height: height)
                         
-                        ZStack {
-                            Rectangle()
-                                .fill(barColor(for: level))
+                        if amount > 0 {
+                            let isOver = amount > threshold
+                            let coloredRatio = min(1.0, Double(amount) / Double(threshold))
+                            let coloredH = max(2, coloredRatio * height)
                             
-                            // Gạch chéo cho giờ hiện tại
-                            if isHighlight {
-                                DiagonalStripePattern()
-                                    .stroke(Color.black.opacity(0.55), lineWidth: 1)
-                                    .clipShape(Rectangle())
+                            // Phần màu loại (tối đa = height)
+                            Rectangle()
+                                .fill(type.color)
+                                .frame(width: max(1, barWidth - 1), height: coloredH)
+                            
+                            // Phần vượt → đen mỏng trên đầu
+                            if isOver {
+                                Rectangle()
+                                    .fill(Color.black)
+                                    .frame(width: max(1, barWidth - 1), height: 3.5)
+                                    .offset(y: -coloredH)   // nằm trên phần màu
                             }
                         }
-                        .frame(width: barWidth, height: h)
                     }
                     .frame(width: barWidth, height: height, alignment: .bottom)
                     .contentShape(Rectangle())
-                    .help(tooltip)
+                    .help(amount > 0 ? "\(type.displayName) · \(formatAmount(amount))" : "")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
     }
     
-    private func formatLevel(_ level: Double) -> String {
-        String(format: "%g", level)
-    }
-    
-    private func barColor(for level: Double) -> Color {
-        if level >= redThreshold {
-            return Color(red: 1, green: 0, blue: 0)
-        } else if level >= yellowThreshold {
-            return Color(red: 1, green: 0.84, blue: 0)
-        } else {
-            return Color(red: 0.21, green: 0.635, blue: 0.922)
+    private func formatAmount(_ amount: Int) -> String {
+        if amount >= 1_000_000 {
+            return String(format: "%.1fM", Double(amount) / 1_000_000)
+        } else if amount >= 1_000 {
+            return String(format: "%.0fK", Double(amount) / 1_000)
         }
+        return "\(amount)"
     }
 }
-
-/// Vẽ các đường chéo lặp lại trong khung
-struct DiagonalStripePattern: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let spacing: CGFloat = 4
-        // Đường chéo từ dưới-trái → trên-phải
-        var x = -rect.height
-        while x < rect.width + rect.height {
-            path.move(to: CGPoint(x: x, y: rect.height))
-            path.addLine(to: CGPoint(x: x + rect.height, y: 0))
-            x += spacing
-        }
-        return path
-    }
-}
-
 // MARK: - ItemView
 
 struct ItemView: View {
@@ -271,13 +239,7 @@ struct ItemView: View {
                         await viewModel.toggleTaskStatus(item)
                     }
                 } label: {
-                    Text(item.isCompleted ? "Incomplete" : "Complete")
-                }
-            } else {
-                Button {
-                    viewModel.openEditModal(for: item)
-                } label: {
-                    Text("Edit")
+                    Text(item.isCompleted ? "Mark Incomplete" : "Mark Complete")
                 }
             }
         }

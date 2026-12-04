@@ -47,9 +47,6 @@ final class CalendarPopupViewModel: ObservableObject {
     @Published var showExpenseSummaryModal: Bool = false
     @Published var expenseSummaryMode: ExpenseSummaryMode = .month
     
-    // Tide settings panel
-    @Published var showTideSettings: Bool = false
-    
     // Expense type settings panel
     @Published var showExpenseSettings: Bool = false
     
@@ -478,7 +475,7 @@ final class CalendarPopupViewModel: ObservableObject {
     
     var totalRows: Int { return days.count / 7 }
     var popupHeight: CGFloat {
-        let cellH: CGFloat = TideService.shared.isEnabled ? 99 : 79
+        let cellH: CGFloat = 99   // luôn dành chỗ cho biểu đồ chi tiêu
         return 90 + (CGFloat(totalRows) * cellH) + 24
     }
     

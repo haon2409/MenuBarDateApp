@@ -76,6 +76,16 @@ enum ExpenseType: String, Codable, CaseIterable, Identifiable {
 
 // MARK: - Expense Type Config (tên + thứ tự, lưu UserDefaults)
 final class ExpenseTypeConfig: ObservableObject {
+    private let thresholdKey = "expenseBarThreshold"
+
+    /// Ngưỡng chiều cao tối đa của cột (mặc định 1.000.000)
+    @Published var barThreshold: Int = 1_000_000 {
+        didSet {
+            if barThreshold < 1 { barThreshold = 1 }
+            save()
+        }
+    }
+    
     static let shared = ExpenseTypeConfig()
     
     private let namesKey = "expenseTypeCustomNames"
@@ -161,6 +171,9 @@ final class ExpenseTypeConfig: ObservableObject {
         if let arr = UserDefaults.standard.stringArray(forKey: orderKey), !arr.isEmpty {
             orderedRawValues = arr
         }
+        
+        let saved = UserDefaults.standard.integer(forKey: thresholdKey)
+            barThreshold = saved > 0 ? saved : 1_000_000
     }
     
     private func save() {
@@ -168,6 +181,7 @@ final class ExpenseTypeConfig: ObservableObject {
             UserDefaults.standard.set(data, forKey: namesKey)
         }
         UserDefaults.standard.set(orderedRawValues, forKey: orderKey)
+        UserDefaults.standard.set(barThreshold, forKey: thresholdKey)
     }
 }
 

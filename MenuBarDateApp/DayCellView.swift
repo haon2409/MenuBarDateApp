@@ -149,10 +149,14 @@ struct ExpenseBarChartView: View {
             HStack(alignment: .bottom, spacing: 0) {
                 ForEach(types, id: \.self) { type in
                     let amount = totals[type] ?? 0
+                    let itemsOfType = expenses.filter { $0.type == type }
                     
                     ZStack(alignment: .bottom) {
-                        Color.clear
+                        // Vùng hit full height (max cột) — luôn nhận hover dù cột vẽ thấp
+                        Rectangle()
+                            .fill(Color.clear)
                             .frame(width: barWidth, height: height)
+                            .contentShape(Rectangle())
                         
                         if amount > 0 {
                             let isOver = amount > threshold
@@ -169,17 +173,29 @@ struct ExpenseBarChartView: View {
                                 Rectangle()
                                     .fill(Color.black)
                                     .frame(width: max(1, barWidth - 1), height: 3.5)
-                                    .offset(y: -coloredH)   // nằm trên phần màu
+                                    .offset(y: -coloredH)
                             }
                         }
                     }
                     .frame(width: barWidth, height: height, alignment: .bottom)
                     .contentShape(Rectangle())
-                    .help(amount > 0 ? "\(type.displayName) · \(formatAmount(amount))" : "")
+                    .help(amount > 0 ? tooltipText(type: type, items: itemsOfType, total: amount) : "")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
+    }
+    
+    private func tooltipText(type: ExpenseType, items: [ExpenseItem], total: Int) -> String {
+        var lines: [String] = [type.displayName]
+        for item in items {
+            let note = item.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let label = note.isEmpty ? "Chi tiêu" : note
+            lines.append("• \(label): \(formatAmount(item.amount))")
+        }
+        lines.append("────────")
+        lines.append("Tổng: \(formatAmount(total))")
+        return lines.joined(separator: "\n")
     }
     
     private func formatAmount(_ amount: Int) -> String {

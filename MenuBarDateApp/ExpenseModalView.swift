@@ -3,6 +3,7 @@ import SwiftUI
 struct ExpenseModalView: View {
     @ObservedObject var viewModel: CalendarPopupViewModel
     @ObservedObject private var typeConfig = ExpenseTypeConfig.shared
+    @ObservedObject private var tagStore = ExpenseTagStore.shared
     
     @State private var inputAmount: String = ""
     @State private var inputNote: String = ""
@@ -85,13 +86,12 @@ struct ExpenseModalView: View {
                                             editAmount = formatWhileTyping(newValue)
                                         }
                                     
-                                    TextField("Ghi chú", text: $editNote)
-                                        .textFieldStyle(PlainTextFieldStyle())
-                                        .padding(6)
-                                        .background(Color(hex: "#202124"))
-                                        .foregroundColor(.white)
-                                        .cornerRadius(4)
-                                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(hex: "#1bb5d6"), lineWidth: 1))
+                                    NoteTagField(
+                                        text: $editNote,
+                                        type: editType,
+                                        placeholder: "Ghi chú",
+                                        isHighlighted: true
+                                    )
                                 }
                                 
                                 HStack(spacing: 6) {
@@ -200,13 +200,12 @@ struct ExpenseModalView: View {
                             showError = false
                         }
                     
-                    TextField("Ghi chú (tuỳ chọn)", text: $inputNote)
-                        .textFieldStyle(PlainTextFieldStyle())
-                        .padding(7)
-                        .background(Color(hex: "#202124"))
-                        .foregroundColor(.white)
-                        .cornerRadius(4)
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(hex: "#4a4d53"), lineWidth: 1))
+                    NoteTagField(
+                        text: $inputNote,
+                        type: inputType,
+                        placeholder: "Ghi chú (tuỳ chọn)",
+                        isHighlighted: false
+                    )
                 }
                 
                 HStack(spacing: 6) {
@@ -308,5 +307,92 @@ struct ExpenseModalView: View {
             newType: editType
         )
         editingId = nil
+    }
+}
+
+// MARK: - Note Tag Autocomplete Field
+
+struct NoteTagField: View {
+    @Binding var text: String
+    let type: ExpenseType
+    var placeholder: String = "Ghi chú"
+    var isHighlighted: Bool = false
+    
+    @ObservedObject private var tagStore = ExpenseTagStore.shared
+    @State private var showSuggestions = false
+    @FocusState private var isFocused: Bool
+    
+    private var suggestions: [String] {
+        tagStore.suggestions(for: text, type: type)
+    }
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            TextField(placeholder, text: $text)
+                .textFieldStyle(PlainTextFieldStyle())
+                .padding(isHighlighted ? 6 : 7)
+                .background(Color(hex: "#202124"))
+                .foregroundColor(.white)
+                .cornerRadius(4)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(isHighlighted ? Color(hex: "#1bb5d6") : Color(hex: "#4a4d53"), lineWidth: 1)
+                )
+                .focused($isFocused)
+                .onChange(of: text) { _, _ in
+                    showSuggestions = isFocused && !suggestions.isEmpty
+                }
+                .onChange(of: isFocused) { _, focused in
+                    showSuggestions = focused && !suggestions.isEmpty
+                }
+                .onChange(of: type) { _, _ in
+                    // Đổi loại → cập nhật lại gợi ý theo type mới
+                    showSuggestions = isFocused && !tagStore.suggestions(for: text, type: type).isEmpty
+                }
+            
+            if showSuggestions && !suggestions.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(suggestions, id: \.self) { tag in
+                        Button {
+                            text = replaceCurrentToken(with: tag)
+                            showSuggestions = false
+                        } label: {
+                            HStack {
+                                Text(tag)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.white)
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .background(Color(hex: "#25282d"))
+                        
+                        if tag != suggestions.last {
+                            Divider().background(Color(hex: "#3b3e43"))
+                        }
+                    }
+                }
+                .background(Color(hex: "#25282d"))
+                .cornerRadius(4)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(Color(hex: "#4a4d53"), lineWidth: 1)
+                )
+                .padding(.top, 2)
+            }
+        }
+    }
+    
+    /// Thay thế token đang gõ (sau dấu phẩy cuối) bằng tag được chọn.
+    private func replaceCurrentToken(with tag: String) -> String {
+        if let idx = text.lastIndex(of: ",") {
+            let prefix = text[...idx] // giữ cả dấu phẩy
+            return String(prefix) + " " + tag
+        }
+        return tag
     }
 }

@@ -201,3 +201,137 @@ struct ExpenseItem: Identifiable, Codable, Equatable {
         self.type = type
     }
 }
+
+// MARK: - Expense Note Tags (theo từng loại chi tiêu)
+
+final class ExpenseTagStore: ObservableObject {
+    static let shared = ExpenseTagStore()
+    
+    private let storageKey = "expenseNoteTagsByType"
+    
+    /// rawValue của ExpenseType → danh sách tag (đã chuẩn hoá, unique, sorted)
+    @Published private(set) var tagsByType: [String: [String]] = [:]
+    
+    private init() {
+        load()
+    }
+    
+    func tags(for type: ExpenseType) -> [String] {
+        tagsByType[type.rawValue] ?? []
+    }
+    
+    /// Tách chuỗi theo dấu phẩy thành các tag riêng.
+    static func splitTags(_ text: String) -> [String] {
+        text
+            .split(separator: ",", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+    
+    /// Phần đang gõ sau dấu phẩy cuối cùng (dùng cho gợi ý).
+    static func currentToken(from text: String) -> String {
+        if let idx = text.lastIndex(of: ",") {
+            return String(text[text.index(after: idx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    
+    /// Gợi ý tag chứa token đang gõ (sau dấu phẩy cuối). Rỗng nếu token rỗng.
+    func suggestions(for query: String, type: ExpenseType) -> [String] {
+        let token = Self.currentToken(from: query)
+        guard !token.isEmpty else { return [] }
+        let lower = token.lowercased()
+        return tags(for: type)
+            .filter { $0.lowercased().contains(lower) }
+            .prefix(10)
+            .map { $0 }
+    }
+    
+    /// Thêm một hoặc nhiều tag (tách theo dấu phẩy). Bỏ qua chuỗi rỗng / trùng.
+    func addTag(_ tag: String, for type: ExpenseType) {
+        let parts = Self.splitTags(tag)
+        guard !parts.isEmpty else { return }
+        
+        var list = tagsByType[type.rawValue] ?? []
+        var changed = false
+        for part in parts {
+            let exists = list.contains { $0.caseInsensitiveCompare(part) == .orderedSame }
+            if !exists {
+                list.append(part)
+                changed = true
+            }
+        }
+        guard changed else { return }
+        list.sort { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        tagsByType[type.rawValue] = list
+        save()
+    }
+    
+    /// Seed tự động từ toàn bộ chi tiêu hiện có (tách theo dấu phẩy, chỉ thêm, không xoá tag cũ).
+    func seedFromExpenses(_ all: [String: [ExpenseItem]]) {
+        var changed = false
+        for (_, items) in all {
+            for item in items {
+                guard let note = item.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty else { continue }
+                let parts = Self.splitTags(note)
+                var list = tagsByType[item.type.rawValue] ?? []
+                for part in parts {
+                    let exists = list.contains { $0.caseInsensitiveCompare(part) == .orderedSame }
+                    if !exists {
+                        list.append(part)
+                        changed = true
+                    }
+                }
+                if changed {
+                    list.sort { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+                    tagsByType[item.type.rawValue] = list
+                }
+            }
+        }
+        if changed { save() }
+    }
+    
+    private func load() {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let dict = try? JSONDecoder().decode([String: [String]].self, from: data) else {
+            tagsByType = [:]
+            return
+        }
+        tagsByType = dict
+        migrateSplitCommaTags()
+    }
+    
+    /// Tách các tag cũ còn chứa dấu phẩy thành tag riêng (một lần khi load).
+    private func migrateSplitCommaTags() {
+        var changed = false
+        var newDict = tagsByType
+        for (key, list) in tagsByType {
+            var result: [String] = []
+            for tag in list {
+                if tag.contains(",") {
+                    let parts = Self.splitTags(tag)
+                    for p in parts {
+                        if !result.contains(where: { $0.caseInsensitiveCompare(p) == .orderedSame }) {
+                            result.append(p)
+                        }
+                    }
+                    changed = true
+                } else if !result.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+                    result.append(tag)
+                }
+            }
+            result.sort { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            newDict[key] = result
+        }
+        if changed {
+            tagsByType = newDict
+            save()
+        }
+    }
+    
+    private func save() {
+        if let data = try? JSONEncoder().encode(tagsByType) {
+            UserDefaults.standard.set(data, forKey: storageKey)
+        }
+    }
+}

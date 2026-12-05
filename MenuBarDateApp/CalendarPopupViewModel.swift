@@ -872,6 +872,9 @@ final class CalendarPopupViewModel: ObservableObject {
         var list = allExpenses[expenseDateStr] ?? []
         list.append(item)
         allExpenses[expenseDateStr] = list
+        if !note.isEmpty {
+            ExpenseTagStore.shared.addTag(note, for: resolvedType)
+        }
         saveExpensesLocally()
         Task { await uploadExpensesToDrive() }
     }
@@ -885,6 +888,9 @@ final class CalendarPopupViewModel: ObservableObject {
             list[idx].note = newNote.isEmpty ? nil : newNote
             list[idx].type = newType
             allExpenses[item.dateString] = list
+            if !newNote.isEmpty {
+                ExpenseTagStore.shared.addTag(newNote, for: newType)
+            }
             saveExpensesLocally()
             Task { await uploadExpensesToDrive() }
         }
@@ -919,6 +925,7 @@ final class CalendarPopupViewModel: ObservableObject {
             return
         }
         allExpenses = decoded
+        ExpenseTagStore.shared.seedFromExpenses(decoded)
     }
     
     private func saveExpensesLocally() {
@@ -973,6 +980,7 @@ final class CalendarPopupViewModel: ObservableObject {
                     await MainActor.run {
                         self.allExpenses = decoded
                         self.saveExpensesLocally()
+                        ExpenseTagStore.shared.seedFromExpenses(decoded)
                     }
                     return
                 }

@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 struct ExpenseModalView: View {
     @ObservedObject var viewModel: CalendarPopupViewModel
@@ -148,10 +147,7 @@ struct ExpenseModalView: View {
                                     }
                                     
                                     if let note = exp.note, !note.isEmpty {
-                                        Text(note)
-                                            .font(.system(size: 10))
-                                            .foregroundColor(Color(hex: "#a0a0a0"))
-                                            .lineLimit(1)
+                                        TagChipsView(tags: ExpenseTagStore.splitTags(note), compact: true)
                                     }
                                 }
                                 
@@ -311,199 +307,191 @@ struct ExpenseModalView: View {
     }
 }
 
-// MARK: - Note Tag Autocomplete Field
+// MARK: - Tag Chip Views
 
-/// NSTextField wrapper để lấy selection/caret thực tế từ field trên macOS.
-/// SwiftUI TextField chỉ cung cấp Binding<String>, không cung cấp vị trí con trỏ.
-private struct SingleLineTagTextField: NSViewRepresentable {
-    @Binding var text: String
-    @Binding var selection: NSRange
-    @Binding var isFocused: Bool
-    let placeholder: String
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, selection: $selection, isFocused: $isFocused)
-    }
-
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField(string: text)
-        field.delegate = context.coordinator
-        field.isBordered = false
-        field.drawsBackground = false
-        field.focusRingType = .none
-        field.textColor = .white
-        field.font = .systemFont(ofSize: 12)
-        field.placeholderString = placeholder
-        field.cell?.wraps = false
-        field.cell?.isScrollable = true
-        return field
-    }
-
-    func updateNSView(_ field: NSTextField, context: Context) {
-        context.coordinator.text = $text
-        context.coordinator.selection = $selection
-        context.coordinator.isFocused = $isFocused
-        field.placeholderString = placeholder
-
-        // Không gán lại stringValue khi nội dung giống nhau: tránh làm nhảy caret
-        // mỗi lần SwiftUI cập nhật danh sách gợi ý hoặc selection.
-        if field.stringValue != text {
-            field.stringValue = text
-            let location = min(max(selection.location, 0), (text as NSString).length)
-            let targetRange = NSRange(location: location, length: 0)
-            if let editor = field.currentEditor() as? NSTextView {
-                editor.setSelectedRange(targetRange)
-            } else if isFocused {
-                // Chọn gợi ý thường làm field kết thúc editing trước khi cập nhật text.
-                // Giữ caret cần khôi phục cho lần bắt đầu editing kế tiếp.
-                context.coordinator.pendingSelection = targetRange
-            }
-        }
-
-        if isFocused, let window = field.window, window.firstResponder !== field.currentEditor() {
-            window.makeFirstResponder(field)
-        }
-    }
-
-    final class Coordinator: NSObject, NSTextFieldDelegate {
-        var text: Binding<String>
-        var selection: Binding<NSRange>
-        var isFocused: Binding<Bool>
-        var pendingSelection: NSRange?
-        private var selectionObserver: NSObjectProtocol?
-
-        init(text: Binding<String>, selection: Binding<NSRange>, isFocused: Binding<Bool>) {
-            self.text = text
-            self.selection = selection
-            self.isFocused = isFocused
-        }
-
-        func controlTextDidBeginEditing(_ notification: Notification) {
-            isFocused.wrappedValue = true
-            if let field = notification.object as? NSTextField,
-               let editor = field.currentEditor() as? NSTextView {
-                if let pending = pendingSelection {
-                    let location = min(max(pending.location, 0), (field.stringValue as NSString).length)
-                    editor.setSelectedRange(NSRange(location: location, length: 0))
-                    pendingSelection = nil
+/// Chip hiển thị một tag với màu ổn định theo tên.
+struct TagChipView: View {
+    let tag: String
+    var showRemove: Bool = false
+    var compact: Bool = false
+    var onRemove: (() -> Void)? = nil
+    
+    private var color: Color { TagColor.color(for: tag) }
+    
+    var body: some View {
+        HStack(spacing: compact ? 2 : 4) {
+            Text(tag)
+                .font(.system(size: compact ? 9 : 11, weight: .medium))
+                .foregroundColor(.white)
+                .lineLimit(1)
+            
+            if showRemove {
+                Button {
+                    onRemove?()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: compact ? 7 : 8, weight: .bold))
+                        .foregroundColor(.white.opacity(0.85))
                 }
-                updateSelection(from: editor)
-
-                if let selectionObserver {
-                    NotificationCenter.default.removeObserver(selectionObserver)
-                }
-                selectionObserver = NotificationCenter.default.addObserver(
-                    forName: NSTextView.didChangeSelectionNotification,
-                    object: editor,
-                    queue: .main
-                ) { [weak self] notification in
-                    guard let editor = notification.object as? NSTextView else { return }
-                    self?.updateSelection(from: editor)
-                }
+                .buttonStyle(PlainButtonStyle())
             }
         }
+        .padding(.horizontal, compact ? 5 : 7)
+        .padding(.vertical, compact ? 2 : 3)
+        .background(color.opacity(0.28))
+        .overlay(
+            RoundedRectangle(cornerRadius: compact ? 4 : 6)
+                .stroke(color.opacity(0.55), lineWidth: 1)
+        )
+        .cornerRadius(compact ? 4 : 6)
+    }
+}
 
-        func controlTextDidEndEditing(_ notification: Notification) {
-            if let selectionObserver {
-                NotificationCenter.default.removeObserver(selectionObserver)
-                self.selectionObserver = nil
-            }
-            isFocused.wrappedValue = false
-        }
-
-        func controlTextDidChange(_ notification: Notification) {
-            guard let field = notification.object as? NSTextField else { return }
-            text.wrappedValue = field.stringValue
-            if let editor = field.currentEditor() as? NSTextView {
-                updateSelection(from: editor)
-            }
-        }
-
-        func updateSelection(from editor: NSTextView) {
-            let newSelection = editor.selectedRange()
-            if selection.wrappedValue != newSelection {
-                selection.wrappedValue = newSelection
-            }
-        }
-
-        deinit {
-            if let selectionObserver {
-                NotificationCenter.default.removeObserver(selectionObserver)
+/// Danh sách chip (dùng cho hiển thị trong list chi tiêu).
+struct TagChipsView: View {
+    let tags: [String]
+    var compact: Bool = false
+    
+    var body: some View {
+        FlowLayout(spacing: compact ? 3 : 4) {
+            ForEach(tags, id: \.self) { tag in
+                TagChipView(tag: tag, compact: compact)
             }
         }
     }
 }
+
+// MARK: - FlowLayout (wrap chips)
+
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 4
+    
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let result = arrange(proposal: proposal, subviews: subviews)
+        return result.size
+    }
+    
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let result = arrange(proposal: proposal, subviews: subviews)
+        for (index, frame) in result.frames.enumerated() {
+            subviews[index].place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                proposal: ProposedViewSize(frame.size)
+            )
+        }
+    }
+    
+    private func arrange(proposal: ProposedViewSize, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+        let maxWidth = proposal.width ?? .infinity
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var totalHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+        
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x + size.width > maxWidth, x > 0 {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + spacing
+            totalWidth = max(totalWidth, x - spacing)
+            totalHeight = y + rowHeight
+        }
+        return (CGSize(width: totalWidth, height: totalHeight), frames)
+    }
+}
+
+// MARK: - Note Tag Field (chip-based)
 
 struct NoteTagField: View {
     @Binding var text: String
     let type: ExpenseType
     var placeholder: String = "Ghi chú"
     var isHighlighted: Bool = false
-
+    
     @ObservedObject private var tagStore = ExpenseTagStore.shared
+    @State private var tags: [String] = []
+    @State private var input: String = ""
     @State private var showSuggestions = false
-    @State private var selection = NSRange(location: 0, length: 0)
     @State private var isFocused = false
     @State private var isHoveringSuggestions = false
-    @State private var isApplyingSuggestion = false
-
+    @FocusState private var fieldFocused: Bool
+    
     private var suggestions: [String] {
-        tagStore.suggestions(for: text, selection: selection, type: type)
+        let q = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return [] }
+        let existing = Set(tags.map { $0.lowercased() })
+        return tagStore.tags(for: type)
+            .filter { $0.lowercased().contains(q) && !existing.contains($0.lowercased()) }
+            .prefix(8)
+            .map { $0 }
     }
-
+    
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SingleLineTagTextField(
-                text: $text,
-                selection: $selection,
-                isFocused: $isFocused,
-                placeholder: placeholder
-            )
+            // Chip container + input
+            HStack(alignment: .top, spacing: 4) {
+                FlowLayout(spacing: 4) {
+                    ForEach(tags, id: \.self) { tag in
+                        TagChipView(tag: tag, showRemove: true, compact: false) {
+                            removeTag(tag)
+                        }
+                    }
+                    
+                    TextField(tags.isEmpty ? placeholder : "", text: $input)
+                        .textFieldStyle(PlainTextFieldStyle())
+                        .font(.system(size: 12))
+                        .foregroundColor(.white)
+                        .frame(minWidth: 60)
+                        .focused($fieldFocused)
+                        .onSubmit { commitInput() }
+                        .onChange(of: input) { _, _ in
+                            showSuggestions = fieldFocused && !suggestions.isEmpty
+                        }
+                        .onChange(of: fieldFocused) { _, focused in
+                            isFocused = focused
+                            if focused {
+                                showSuggestions = !suggestions.isEmpty
+                            } else if !isHoveringSuggestions {
+                                // Commit pending text khi mất focus
+                                if !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    commitInput()
+                                }
+                                showSuggestions = false
+                            }
+                        }
+                }
+            }
             .padding(isHighlighted ? 6 : 7)
-            .frame(minHeight: 16)
+            .frame(minHeight: 16, alignment: .leading)
             .background(Color(hex: "#202124"))
-            .foregroundColor(.white)
             .cornerRadius(4)
             .overlay(
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(isHighlighted ? Color(hex: "#1bb5d6") : Color(hex: "#4a4d53"), lineWidth: 1)
             )
-            .onChange(of: text) { _, _ in
-                guard !isApplyingSuggestion else { return }
-                showSuggestions = isFocused && !suggestions.isEmpty
+            .contentShape(Rectangle())
+            .onTapGesture {
+                fieldFocused = true
             }
-            .onChange(of: selection) { _, _ in
-                guard !isApplyingSuggestion else { return }
-                showSuggestions = isFocused && !suggestions.isEmpty
-            }
-            .onChange(of: isFocused) { _, focused in
-                guard !isApplyingSuggestion else { return }
-                if focused {
-                    showSuggestions = !suggestions.isEmpty
-                } else if !isHoveringSuggestions {
-                    showSuggestions = false
-                }
-            }
-            .onChange(of: type) { _, _ in
-                showSuggestions = isFocused && !tagStore.suggestions(for: text, selection: selection, type: type).isEmpty
-            }
-
+            
+            // Suggestions
             if showSuggestions && !suggestions.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(suggestions, id: \.self) { tag in
                         Button {
-                            isApplyingSuggestion = true
-                            let replacement = replacingCurrentToken(with: tag)
-                            text = replacement.text
-                            selection = NSRange(location: replacement.caret, length: 0)
-                            showSuggestions = false
-                            isFocused = true
-                            DispatchQueue.main.async {
-                                isFocused = true
-                                isApplyingSuggestion = false
-                            }
+                            addTag(tag)
                         } label: {
                             HStack {
+                                Circle()
+                                    .fill(TagColor.color(for: tag).opacity(0.7))
+                                    .frame(width: 8, height: 8)
                                 Text(tag)
                                     .font(.system(size: 11))
                                     .foregroundColor(.white)
@@ -516,7 +504,7 @@ struct NoteTagField: View {
                         }
                         .buttonStyle(PlainButtonStyle())
                         .background(Color(hex: "#25282d"))
-
+                        
                         if tag != suggestions.last {
                             Divider().background(Color(hex: "#3b3e43"))
                         }
@@ -531,19 +519,59 @@ struct NoteTagField: View {
                 .padding(.top, 2)
                 .onHover { hovering in
                     isHoveringSuggestions = hovering
-                    if !hovering && !isFocused {
+                    if !hovering && !fieldFocused {
                         showSuggestions = false
                     }
                 }
             }
         }
+        .onAppear {
+            syncFromText()
+        }
+        .onChange(of: text) { _, newValue in
+            // Chỉ sync khi text thay đổi từ bên ngoài (edit mode load)
+            let currentJoined = tags.joined(separator: ", ")
+            if newValue != currentJoined {
+                syncFromText()
+            }
+        }
+        .onChange(of: type) { _, _ in
+            showSuggestions = fieldFocused && !suggestions.isEmpty
+        }
     }
-
-    /// Thay đúng tag chứa con trỏ; giữ nguyên các tag và dấu phân cách còn lại.
-    private func replacingCurrentToken(with tag: String) -> (text: String, caret: Int) {
-        let nsText = text as NSString
-        let range = ExpenseTagStore.tokenRange(in: text, selection: selection)
-        let updated = nsText.replacingCharacters(in: range, with: tag)
-        return (updated, range.location + (tag as NSString).length)
+    
+    private func syncFromText() {
+        tags = ExpenseTagStore.splitTags(text)
+        input = ""
+    }
+    
+    private func commitInput() {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        addTag(trimmed)
+    }
+    
+    private func addTag(_ tag: String) {
+        let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let exists = tags.contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+        if !exists {
+            tags.append(trimmed)
+            // Không gọi tagStore.addTag ở đây.
+            // Tag chỉ được ghi vào store khi lưu expense (addExpense / updateExpense).
+            updateBinding()
+        }
+        input = ""
+        showSuggestions = false
+        fieldFocused = true
+    }
+    
+    private func removeTag(_ tag: String) {
+        tags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        updateBinding()
+    }
+    
+    private func updateBinding() {
+        text = tags.joined(separator: ", ")
     }
 }

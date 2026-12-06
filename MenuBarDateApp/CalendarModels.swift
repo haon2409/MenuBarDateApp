@@ -396,3 +396,34 @@ final class ExpenseTagStore: ObservableObject {
         }
     }
 }
+
+// MARK: - Tag color (hash ổn định từ tên tag)
+
+enum TagColor {
+    /// Bảng màu cố định, phù hợp dark theme (độ bão hòa vừa phải).
+    private static let palette: [Color] = [
+        Color(hex: "#5cdbff"), // cyan
+        Color(hex: "#ff6b6b"), // red
+        Color(hex: "#51cf66"), // green
+        Color(hex: "#fcc419"), // yellow
+        Color(hex: "#da77f2"), // purple
+        Color(hex: "#ff922b"), // orange
+        Color(hex: "#20c997"), // teal
+        Color(hex: "#748ffc"), // indigo
+        Color(hex: "#f06595"), // pink
+        Color(hex: "#94d82d"), // lime
+        Color(hex: "#66d9e8"), // sky
+        Color(hex: "#e599f7"), // violet
+    ]
+    
+    /// Cùng tên tag (không phân biệt hoa thường) luôn cho cùng một màu.
+    static func color(for tag: String) -> Color {
+        let key = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return palette[0] }
+        var hash: UInt64 = 5381
+        for scalar in key.unicodeScalars {
+            hash = ((hash << 5) &+ hash) &+ UInt64(scalar.value)
+        }
+        return palette[Int(hash % UInt64(palette.count))]
+    }
+}

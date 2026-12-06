@@ -909,12 +909,20 @@ final class CalendarPopupViewModel: ObservableObject {
     
     func removeExpense(_ item: ExpenseItem) {
         guard var list = allExpenses[item.dateString] else { return }
+        let removedTags = ExpenseTagStore.splitTags(item.note ?? "")
+        let removedType = item.type
         list.removeAll { $0.id == item.id }
         if list.isEmpty {
             allExpenses.removeValue(forKey: item.dateString)
         } else {
             allExpenses[item.dateString] = list
         }
+        // Dọn tag không còn được dùng bởi bất kỳ khoản chi nào cùng loại
+        ExpenseTagStore.shared.removeTagsIfUnused(
+            removedTags,
+            for: removedType,
+            in: allExpenses
+        )
         saveExpensesLocally()
         Task { await uploadExpensesToDrive() }
     }

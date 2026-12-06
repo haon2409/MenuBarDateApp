@@ -189,8 +189,8 @@ struct ExpenseBarChartView: View {
     private func tooltipText(type: ExpenseType, items: [ExpenseItem], total: Int) -> String {
         var lines: [String] = [type.displayName]
         for item in items {
-            let note = item.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let label = note.isEmpty ? "Chi tiêu" : note
+            let tags = ExpenseTagStore.splitTags(item.note ?? "")
+            let label = tags.isEmpty ? "Chi tiêu" : tags.joined(separator: " · ")
             lines.append("• \(label): \(formatAmount(item.amount))")
         }
         lines.append("────────")

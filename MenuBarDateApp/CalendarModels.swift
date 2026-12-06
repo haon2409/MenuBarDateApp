@@ -267,6 +267,37 @@ final class ExpenseTagStore: ObservableObject {
         save()
     }
     
+    /// Xoá tag cũ nếu không còn được sử dụng trong bất kỳ khoản chi nào
+    /// thuộc cùng loại chi tiêu. Tag vẫn được giữ nếu còn ít nhất một khoản
+    /// chi khác đang sử dụng (so sánh không phân biệt chữ hoa/chữ thường).
+    func removeTagsIfUnused(
+        _ candidates: [String],
+        for type: ExpenseType,
+        in allExpenses: [String: [ExpenseItem]]
+    ) {
+        guard !candidates.isEmpty else { return }
+
+        let candidateSet = Set(candidates.map { $0.lowercased() })
+
+        let tagsStillInUse = Set(
+            allExpenses.values
+                .flatMap { $0 }
+                .filter { $0.type == type }
+                .flatMap { Self.splitTags($0.note ?? "") }
+                .map { $0.lowercased() }
+        )
+
+        let tagsToRemove = candidateSet.subtracting(tagsStillInUse)
+        guard !tagsToRemove.isEmpty else { return }
+
+        let current = tagsByType[type.rawValue] ?? []
+        let updated = current.filter { !tagsToRemove.contains($0.lowercased()) }
+        guard updated.count != current.count else { return }
+
+        tagsByType[type.rawValue] = updated
+        save()
+    }
+
     /// Seed tự động từ toàn bộ chi tiêu hiện có (tách theo dấu phẩy, chỉ thêm, không xoá tag cũ).
     func seedFromExpenses(_ all: [String: [ExpenseItem]]) {
         var changed = false

@@ -884,13 +884,24 @@ final class CalendarPopupViewModel: ObservableObject {
         guard var list = allExpenses[item.dateString] else { return }
         
         if let idx = list.firstIndex(where: { $0.id == item.id }) {
+            // Lưu lại tag và loại chi tiêu cũ trước khi cập nhật.
+            let oldTags = ExpenseTagStore.splitTags(item.note ?? "")
+            let oldType = item.type
+
             list[idx].amount = newAmount
             list[idx].note = newNote.isEmpty ? nil : newNote
             list[idx].type = newType
             allExpenses[item.dateString] = list
+
+            // Thêm tag mới, sau đó dọn tag cũ nếu không còn khoản chi nào dùng.
             if !newNote.isEmpty {
                 ExpenseTagStore.shared.addTag(newNote, for: newType)
             }
+            ExpenseTagStore.shared.removeTagsIfUnused(
+                oldTags,
+                for: oldType,
+                in: allExpenses
+            )
             saveExpensesLocally()
             Task { await uploadExpensesToDrive() }
         }

@@ -228,17 +228,47 @@ final class ExpenseTagStore: ObservableObject {
             .filter { !$0.isEmpty }
     }
     
-    /// Phần đang gõ sau dấu phẩy cuối cùng (dùng cho gợi ý).
-    static func currentToken(from text: String) -> String {
-        if let idx = text.lastIndex(of: ",") {
-            return String(text[text.index(after: idx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Xác định vùng tag chứa vị trí con trỏ (NSRange dùng chỉ số UTF-16 của AppKit).
+    /// Chỉ dấu phẩy mới là ranh giới tag; các tag khác trong chuỗi không bị ảnh hưởng.
+    static func tokenRange(in text: String, selection: NSRange) -> NSRange {
+        let nsText = text as NSString
+        let caret = min(max(selection.location, 0), nsText.length)
+
+        let leftSearch = NSRange(location: 0, length: caret)
+        let leftComma = nsText.range(of: ",", options: .backwards, range: leftSearch)
+        let rawStart = leftComma.location == NSNotFound ? 0 : NSMaxRange(leftComma)
+
+        let rightSearch = NSRange(location: caret, length: nsText.length - caret)
+        let rightComma = nsText.range(of: ",", options: [], range: rightSearch)
+        let rawEnd = rightComma.location == NSNotFound ? nsText.length : rightComma.location
+
+        var start = rawStart
+        var end = max(rawStart, rawEnd)
+        let whitespace = CharacterSet.whitespacesAndNewlines
+
+        while start < end,
+              let scalar = UnicodeScalar(nsText.character(at: start)),
+              whitespace.contains(scalar) {
+            start += 1
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while end > start,
+              let scalar = UnicodeScalar(nsText.character(at: end - 1)),
+              whitespace.contains(scalar) {
+            end -= 1
+        }
+        return NSRange(location: start, length: end - start)
     }
-    
-    /// Gợi ý tag chứa token đang gõ (sau dấu phẩy cuối). Rỗng nếu token rỗng.
-    func suggestions(for query: String, type: ExpenseType) -> [String] {
-        let token = Self.currentToken(from: query)
+
+    /// Nội dung tag tại vị trí con trỏ, không mặc định lấy tag cuối cùng.
+    static func currentToken(from text: String, selection: NSRange) -> String {
+        let range = tokenRange(in: text, selection: selection)
+        return (text as NSString).substring(with: range)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Gợi ý cho tag đang chứa con trỏ. Rỗng nếu tag hiện tại chưa có ký tự.
+    func suggestions(for query: String, selection: NSRange, type: ExpenseType) -> [String] {
+        let token = Self.currentToken(from: query, selection: selection)
         guard !token.isEmpty else { return [] }
         let lower = token.lowercased()
         return tags(for: type)

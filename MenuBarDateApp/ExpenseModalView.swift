@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct ExpenseModalView: View {
     @ObservedObject var viewModel: CalendarPopupViewModel
@@ -312,50 +313,195 @@ struct ExpenseModalView: View {
 
 // MARK: - Note Tag Autocomplete Field
 
+/// NSTextField wrapper để lấy selection/caret thực tế từ field trên macOS.
+/// SwiftUI TextField chỉ cung cấp Binding<String>, không cung cấp vị trí con trỏ.
+private struct SingleLineTagTextField: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var selection: NSRange
+    @Binding var isFocused: Bool
+    let placeholder: String
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text, selection: $selection, isFocused: $isFocused)
+    }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(string: text)
+        field.delegate = context.coordinator
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.textColor = .white
+        field.font = .systemFont(ofSize: 12)
+        field.placeholderString = placeholder
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.text = $text
+        context.coordinator.selection = $selection
+        context.coordinator.isFocused = $isFocused
+        field.placeholderString = placeholder
+
+        // Không gán lại stringValue khi nội dung giống nhau: tránh làm nhảy caret
+        // mỗi lần SwiftUI cập nhật danh sách gợi ý hoặc selection.
+        if field.stringValue != text {
+            field.stringValue = text
+            let location = min(max(selection.location, 0), (text as NSString).length)
+            let targetRange = NSRange(location: location, length: 0)
+            if let editor = field.currentEditor() as? NSTextView {
+                editor.setSelectedRange(targetRange)
+            } else if isFocused {
+                // Chọn gợi ý thường làm field kết thúc editing trước khi cập nhật text.
+                // Giữ caret cần khôi phục cho lần bắt đầu editing kế tiếp.
+                context.coordinator.pendingSelection = targetRange
+            }
+        }
+
+        if isFocused, let window = field.window, window.firstResponder !== field.currentEditor() {
+            window.makeFirstResponder(field)
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var text: Binding<String>
+        var selection: Binding<NSRange>
+        var isFocused: Binding<Bool>
+        var pendingSelection: NSRange?
+        private var selectionObserver: NSObjectProtocol?
+
+        init(text: Binding<String>, selection: Binding<NSRange>, isFocused: Binding<Bool>) {
+            self.text = text
+            self.selection = selection
+            self.isFocused = isFocused
+        }
+
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            isFocused.wrappedValue = true
+            if let field = notification.object as? NSTextField,
+               let editor = field.currentEditor() as? NSTextView {
+                if let pending = pendingSelection {
+                    let location = min(max(pending.location, 0), (field.stringValue as NSString).length)
+                    editor.setSelectedRange(NSRange(location: location, length: 0))
+                    pendingSelection = nil
+                }
+                updateSelection(from: editor)
+
+                if let selectionObserver {
+                    NotificationCenter.default.removeObserver(selectionObserver)
+                }
+                selectionObserver = NotificationCenter.default.addObserver(
+                    forName: NSTextView.didChangeSelectionNotification,
+                    object: editor,
+                    queue: .main
+                ) { [weak self] notification in
+                    guard let editor = notification.object as? NSTextView else { return }
+                    self?.updateSelection(from: editor)
+                }
+            }
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            if let selectionObserver {
+                NotificationCenter.default.removeObserver(selectionObserver)
+                self.selectionObserver = nil
+            }
+            isFocused.wrappedValue = false
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            text.wrappedValue = field.stringValue
+            if let editor = field.currentEditor() as? NSTextView {
+                updateSelection(from: editor)
+            }
+        }
+
+        func updateSelection(from editor: NSTextView) {
+            let newSelection = editor.selectedRange()
+            if selection.wrappedValue != newSelection {
+                selection.wrappedValue = newSelection
+            }
+        }
+
+        deinit {
+            if let selectionObserver {
+                NotificationCenter.default.removeObserver(selectionObserver)
+            }
+        }
+    }
+}
+
 struct NoteTagField: View {
     @Binding var text: String
     let type: ExpenseType
     var placeholder: String = "Ghi chú"
     var isHighlighted: Bool = false
-    
+
     @ObservedObject private var tagStore = ExpenseTagStore.shared
     @State private var showSuggestions = false
-    @FocusState private var isFocused: Bool
-    
+    @State private var selection = NSRange(location: 0, length: 0)
+    @State private var isFocused = false
+    @State private var isHoveringSuggestions = false
+    @State private var isApplyingSuggestion = false
+
     private var suggestions: [String] {
-        tagStore.suggestions(for: text, type: type)
+        tagStore.suggestions(for: text, selection: selection, type: type)
     }
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            TextField(placeholder, text: $text)
-                .textFieldStyle(PlainTextFieldStyle())
-                .padding(isHighlighted ? 6 : 7)
-                .background(Color(hex: "#202124"))
-                .foregroundColor(.white)
-                .cornerRadius(4)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4)
-                        .stroke(isHighlighted ? Color(hex: "#1bb5d6") : Color(hex: "#4a4d53"), lineWidth: 1)
-                )
-                .focused($isFocused)
-                .onChange(of: text) { _, _ in
-                    showSuggestions = isFocused && !suggestions.isEmpty
+            SingleLineTagTextField(
+                text: $text,
+                selection: $selection,
+                isFocused: $isFocused,
+                placeholder: placeholder
+            )
+            .padding(isHighlighted ? 6 : 7)
+            .frame(minHeight: 16)
+            .background(Color(hex: "#202124"))
+            .foregroundColor(.white)
+            .cornerRadius(4)
+            .overlay(
+                RoundedRectangle(cornerRadius: 4)
+                    .stroke(isHighlighted ? Color(hex: "#1bb5d6") : Color(hex: "#4a4d53"), lineWidth: 1)
+            )
+            .onChange(of: text) { _, _ in
+                guard !isApplyingSuggestion else { return }
+                showSuggestions = isFocused && !suggestions.isEmpty
+            }
+            .onChange(of: selection) { _, _ in
+                guard !isApplyingSuggestion else { return }
+                showSuggestions = isFocused && !suggestions.isEmpty
+            }
+            .onChange(of: isFocused) { _, focused in
+                guard !isApplyingSuggestion else { return }
+                if focused {
+                    showSuggestions = !suggestions.isEmpty
+                } else if !isHoveringSuggestions {
+                    showSuggestions = false
                 }
-                .onChange(of: isFocused) { _, focused in
-                    showSuggestions = focused && !suggestions.isEmpty
-                }
-                .onChange(of: type) { _, _ in
-                    // Đổi loại → cập nhật lại gợi ý theo type mới
-                    showSuggestions = isFocused && !tagStore.suggestions(for: text, type: type).isEmpty
-                }
-            
+            }
+            .onChange(of: type) { _, _ in
+                showSuggestions = isFocused && !tagStore.suggestions(for: text, selection: selection, type: type).isEmpty
+            }
+
             if showSuggestions && !suggestions.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(suggestions, id: \.self) { tag in
                         Button {
-                            text = replaceCurrentToken(with: tag)
+                            isApplyingSuggestion = true
+                            let replacement = replacingCurrentToken(with: tag)
+                            text = replacement.text
+                            selection = NSRange(location: replacement.caret, length: 0)
                             showSuggestions = false
+                            isFocused = true
+                            DispatchQueue.main.async {
+                                isFocused = true
+                                isApplyingSuggestion = false
+                            }
                         } label: {
                             HStack {
                                 Text(tag)
@@ -370,7 +516,7 @@ struct NoteTagField: View {
                         }
                         .buttonStyle(PlainButtonStyle())
                         .background(Color(hex: "#25282d"))
-                        
+
                         if tag != suggestions.last {
                             Divider().background(Color(hex: "#3b3e43"))
                         }
@@ -383,16 +529,21 @@ struct NoteTagField: View {
                         .stroke(Color(hex: "#4a4d53"), lineWidth: 1)
                 )
                 .padding(.top, 2)
+                .onHover { hovering in
+                    isHoveringSuggestions = hovering
+                    if !hovering && !isFocused {
+                        showSuggestions = false
+                    }
+                }
             }
         }
     }
-    
-    /// Thay thế token đang gõ (sau dấu phẩy cuối) bằng tag được chọn.
-    private func replaceCurrentToken(with tag: String) -> String {
-        if let idx = text.lastIndex(of: ",") {
-            let prefix = text[...idx] // giữ cả dấu phẩy
-            return String(prefix) + " " + tag
-        }
-        return tag
+
+    /// Thay đúng tag chứa con trỏ; giữ nguyên các tag và dấu phân cách còn lại.
+    private func replacingCurrentToken(with tag: String) -> (text: String, caret: Int) {
+        let nsText = text as NSString
+        let range = ExpenseTagStore.tokenRange(in: text, selection: selection)
+        let updated = nsText.replacingCharacters(in: range, with: tag)
+        return (updated, range.location + (tag as NSString).length)
     }
 }

@@ -22,33 +22,37 @@ struct DayCellView: View {
             HStack(alignment: .center, spacing: 2) {
                 // Trái: $ + tổng rút gọn
                 Button {
-                    viewModel.openExpenseModal(dateStr: day.dateString)
-                } label: {
-                    HStack(spacing: 1) {
-                        Text("$")
-                            .font(.system(size: 10, weight: .bold))
-                        if dayTotal > 0 {
-                            Text(viewModel.formatShortAmount(dayTotal))
-                                .font(.system(size: 9))
-                                .lineLimit(1)
+                        viewModel.openExpenseModal(dateStr: day.dateString)
+                    } label: {
+                        Group {
+                            if dayTotal > 0 {
+                                Text(viewModel.formatShortAmount(dayTotal))
+                                    .font(.system(size: 9))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            } else {
+                                // Giữ vùng click khi chưa có chi tiêu
+                                Text("$")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .opacity(0.35)
+                            }
+                        }
+                        .foregroundColor(dayTotal > 0 ? Color(hex: "#fbbc04") : Color(hex: "#70757a"))
+                        .padding(.horizontal, 3)
+                        .padding(.vertical, 1)
+                        .background(isHoveringDollar ? Color.white.opacity(0.12) : Color.clear)
+                        .cornerRadius(3)
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                    .frame(minWidth: 28, alignment: .leading)
+                    .onHover { hovering in
+                        isHoveringDollar = hovering
+                        if hovering {
+                            NSCursor.pointingHand.push()
+                        } else {
+                            NSCursor.pop()
                         }
                     }
-                    .foregroundColor(dayTotal > 0 ? Color(hex: "#fbbc04") : Color(hex: "#70757a"))
-                    .padding(.horizontal, 3)
-                    .padding(.vertical, 1)
-                    .background(isHoveringDollar ? Color.white.opacity(0.12) : Color.clear)
-                    .cornerRadius(3)
-                }
-                .buttonStyle(PlainButtonStyle())
-                .frame(minWidth: 28, alignment: .leading)
-                .onHover { hovering in
-                    isHoveringDollar = hovering
-                    if hovering {
-                        NSCursor.pointingHand.push()
-                    } else {
-                        NSCursor.pop()
-                    }
-                }
                 
                 Spacer(minLength: 0)
                 

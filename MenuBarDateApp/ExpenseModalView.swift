@@ -426,9 +426,9 @@ struct NoteTagField: View {
     private var suggestions: [String] {
         let q = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return [] }
-        let existing = Set(tags.map { $0.lowercased() })
+        let existing = Set(tags) // phân biệt hoa/thường
         return tagStore.tags(for: type)
-            .filter { $0.lowercased().contains(q) && !existing.contains($0.lowercased()) }
+            .filter { $0.lowercased().contains(q) && !existing.contains($0) }
             .prefix(8)
             .map { $0 }
     }
@@ -468,38 +468,35 @@ struct NoteTagField: View {
                         }
                 }
             }
-            .padding(isHighlighted ? 6 : 7)
-            .frame(minHeight: 16, alignment: .leading)
-            .background(Color(hex: "#202124"))
-            .cornerRadius(4)
-            .overlay(
-                RoundedRectangle(cornerRadius: 4)
-                    .stroke(isHighlighted ? Color(hex: "#1bb5d6") : Color(hex: "#4a4d53"), lineWidth: 1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color(hex: isHighlighted ? "#2a2d33" : "#1e2126"))
             )
-            .contentShape(Rectangle())
-            .onTapGesture {
-                fieldFocused = true
-            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(isFocused ? Color.accentColor.opacity(0.6) : Color(hex: "#3b3e43"), lineWidth: 1)
+            )
             
-            // Suggestions
+            // Suggestions dropdown
             if showSuggestions && !suggestions.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(suggestions, id: \.self) { tag in
                         Button {
                             addTag(tag)
                         } label: {
-                            HStack {
+                            HStack(spacing: 6) {
                                 Circle()
                                     .fill(TagColor.color(for: tag).opacity(0.7))
                                     .frame(width: 8, height: 8)
                                 Text(tag)
-                                    .font(.system(size: 11))
+                                    .font(.system(size: 12))
                                     .foregroundColor(.white)
-                                    .lineLimit(1)
                                 Spacer()
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(PlainButtonStyle())
@@ -554,8 +551,8 @@ struct NoteTagField: View {
     private func addTag(_ tag: String) {
         let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let exists = tags.contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
-        if !exists {
+        // Phân biệt hoa/thường
+        if !tags.contains(trimmed) {
             tags.append(trimmed)
             // Không gọi tagStore.addTag ở đây.
             // Tag chỉ được ghi vào store khi lưu expense (addExpense / updateExpense).
@@ -567,7 +564,7 @@ struct NoteTagField: View {
     }
     
     private func removeTag(_ tag: String) {
-        tags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        tags.removeAll { $0 == tag } // phân biệt hoa/thường
         updateBinding()
     }
     

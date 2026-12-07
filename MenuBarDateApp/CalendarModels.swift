@@ -209,7 +209,7 @@ final class ExpenseTagStore: ObservableObject {
     
     private let storageKey = "expenseNoteTagsByType"
     
-    /// rawValue của ExpenseType → danh sách tag (đã chuẩn hoá, unique, sorted)
+    /// rawValue của ExpenseType → danh sách tag (unique, sorted, phân biệt hoa/thường)
     @Published private(set) var tagsByType: [String: [String]] = [:]
     
     private init() {
@@ -267,6 +267,7 @@ final class ExpenseTagStore: ObservableObject {
     }
 
     /// Gợi ý cho tag đang chứa con trỏ. Rỗng nếu tag hiện tại chưa có ký tự.
+    /// Filter gợi ý vẫn không phân biệt hoa/thường để dễ gõ, nhưng tag lưu thì phân biệt.
     func suggestions(for query: String, selection: NSRange, type: ExpenseType) -> [String] {
         let token = Self.currentToken(from: query, selection: selection)
         guard !token.isEmpty else { return [] }
@@ -277,7 +278,7 @@ final class ExpenseTagStore: ObservableObject {
             .map { $0 }
     }
     
-    /// Thêm một hoặc nhiều tag (tách theo dấu phẩy). Bỏ qua chuỗi rỗng / trùng.
+    /// Thêm một hoặc nhiều tag (tách theo dấu phẩy). Bỏ qua chuỗi rỗng / trùng (phân biệt hoa/thường).
     func addTag(_ tag: String, for type: ExpenseType) {
         let parts = Self.splitTags(tag)
         guard !parts.isEmpty else { return }
@@ -285,21 +286,20 @@ final class ExpenseTagStore: ObservableObject {
         var list = tagsByType[type.rawValue] ?? []
         var changed = false
         for part in parts {
-            let exists = list.contains { $0.caseInsensitiveCompare(part) == .orderedSame }
-            if !exists {
+            if !list.contains(part) {
                 list.append(part)
                 changed = true
             }
         }
         guard changed else { return }
-        list.sort { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        list.sort { $0.localizedCompare($1) == .orderedAscending }
         tagsByType[type.rawValue] = list
         save()
     }
     
     /// Xoá tag cũ nếu không còn được sử dụng trong bất kỳ khoản chi nào
     /// thuộc cùng loại chi tiêu. Tag vẫn được giữ nếu còn ít nhất một khoản
-    /// chi khác đang sử dụng (so sánh không phân biệt chữ hoa/chữ thường).
+    /// chi khác đang sử dụng (so sánh phân biệt chữ hoa/chữ thường).
     func removeTagsIfUnused(
         _ candidates: [String],
         for type: ExpenseType,
@@ -307,21 +307,20 @@ final class ExpenseTagStore: ObservableObject {
     ) {
         guard !candidates.isEmpty else { return }
 
-        let candidateSet = Set(candidates.map { $0.lowercased() })
+        let candidateSet = Set(candidates)
 
         let tagsStillInUse = Set(
             allExpenses.values
                 .flatMap { $0 }
                 .filter { $0.type == type }
                 .flatMap { Self.splitTags($0.note ?? "") }
-                .map { $0.lowercased() }
         )
 
         let tagsToRemove = candidateSet.subtracting(tagsStillInUse)
         guard !tagsToRemove.isEmpty else { return }
 
         let current = tagsByType[type.rawValue] ?? []
-        let updated = current.filter { !tagsToRemove.contains($0.lowercased()) }
+        let updated = current.filter { !tagsToRemove.contains($0) }
         guard updated.count != current.count else { return }
 
         tagsByType[type.rawValue] = updated
@@ -337,14 +336,13 @@ final class ExpenseTagStore: ObservableObject {
                 let parts = Self.splitTags(note)
                 var list = tagsByType[item.type.rawValue] ?? []
                 for part in parts {
-                    let exists = list.contains { $0.caseInsensitiveCompare(part) == .orderedSame }
-                    if !exists {
+                    if !list.contains(part) {
                         list.append(part)
                         changed = true
                     }
                 }
                 if changed {
-                    list.sort { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+                    list.sort { $0.localizedCompare($1) == .orderedAscending }
                     tagsByType[item.type.rawValue] = list
                 }
             }
@@ -372,16 +370,16 @@ final class ExpenseTagStore: ObservableObject {
                 if tag.contains(",") {
                     let parts = Self.splitTags(tag)
                     for p in parts {
-                        if !result.contains(where: { $0.caseInsensitiveCompare(p) == .orderedSame }) {
+                        if !result.contains(p) {
                             result.append(p)
                         }
                     }
                     changed = true
-                } else if !result.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+                } else if !result.contains(tag) {
                     result.append(tag)
                 }
             }
-            result.sort { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            result.sort { $0.localizedCompare($1) == .orderedAscending }
             newDict[key] = result
         }
         if changed {
@@ -416,9 +414,9 @@ enum TagColor {
         Color(hex: "#e599f7"), // violet
     ]
     
-    /// Cùng tên tag (không phân biệt hoa thường) luôn cho cùng một màu.
+    /// Cùng tên tag (phân biệt hoa thường) cho cùng một màu.
     static func color(for tag: String) -> Color {
-        let key = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let key = tag.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return palette[0] }
         var hash: UInt64 = 5381
         for scalar in key.unicodeScalars {

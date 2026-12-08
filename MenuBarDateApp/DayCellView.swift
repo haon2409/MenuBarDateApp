@@ -14,10 +14,23 @@ struct DayCellView: View {
         viewModel.allExpenses[day.dateString] ?? []
     }
     
-    private let chartHeight: CGFloat = 18
-    
+    private var chartHeight: CGFloat { 95 }
+
     var body: some View {
-        VStack(spacing: 2) {
+        ZStack(alignment: .bottom) {
+            // Biểu đồ nằm ở lớp nền, phủ toàn bộ chiều cao ô lịch.
+            if !dayExpenses.isEmpty {
+                ExpenseBarChartView(
+                    expenses: dayExpenses,
+                    height: chartHeight
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 2)
+                .allowsHitTesting(false)
+                .zIndex(0)
+            }
+
+            VStack(spacing: 2) {
             // Header Ngày
             HStack(alignment: .center, spacing: 2) {
                 // Trái: $ + tổng rút gọn
@@ -86,17 +99,9 @@ struct DayCellView: View {
             }
             
             Spacer(minLength: 0)
-            
-            // Biểu đồ cột chi tiêu (thay thế triều cường)
-            if !dayExpenses.isEmpty {
-                ExpenseBarChartView(
-                    expenses: dayExpenses,
-                    height: chartHeight
-                )
-                .frame(height: chartHeight)
-                .padding(.horizontal, 2)
-                .padding(.bottom, 2)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .zIndex(1)
         }
         .frame(height: 95)
         .background(day.isCurrentMonth ? Color(hex: "#2c2f34") : Color(hex: "#222428"))
@@ -148,7 +153,9 @@ struct ExpenseBarChartView: View {
         GeometryReader { geo in
             let types = config.orderedTypes
             let barWidth = geo.size.width / 7
+            // barThreshold là mức chi tiêu tương ứng 50% chiều cao ô.
             let threshold = max(config.barThreshold, 1)
+            let availableHeight = min(height, geo.size.height)
             
             HStack(alignment: .bottom, spacing: 0) {
                 ForEach(types, id: \.self) { type in
@@ -159,29 +166,47 @@ struct ExpenseBarChartView: View {
                         // Vùng hit full height (max cột) — luôn nhận hover dù cột vẽ thấp
                         Rectangle()
                             .fill(Color.clear)
-                            .frame(width: barWidth, height: height)
+                            .frame(width: barWidth, height: availableHeight)
                             .contentShape(Rectangle())
                         
                         if amount > 0 {
-                            let isOver = amount > threshold
-                            let coloredRatio = min(1.0, Double(amount) / Double(threshold))
-                            let coloredH = max(2, coloredRatio * height)
-                            
-                            // Phần màu loại (tối đa = height)
-                            Rectangle()
-                                .fill(type.color)
-                                .frame(width: max(1, barWidth - 1), height: coloredH)
-                            
-                            // Phần vượt → đen mỏng trên đầu
-                            if isOver {
+                            // threshold = 50%; 2 * threshold = 100% chiều cao.
+                            // Cột được giới hạn tối đa bằng chiều cao vùng biểu đồ.
+                            let ratio = min(1.0, Double(amount) / (2.0 * Double(threshold)))
+                            let barHeight = CGFloat(ratio) * availableHeight
+
+                            ZStack {
                                 Rectangle()
-                                    .fill(Color.black)
-                                    .frame(width: max(1, barWidth - 1), height: 3.5)
-                                    .offset(y: -coloredH)
+                                    .fill(type.color)
+
+                                // Chỉ hiện nhãn khi cột cao từ 50% trở lên.
+                                if ratio >= 0.5 {
+                                    Text(formatAmount(amount))
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundColor(.white)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                        // Đặt kích thước trước khi xoay để chữ nằm
+                                        // dọc trong cột, đọc từ dưới lên trên.
+                                        .frame(
+                                            width: barHeight,
+                                            height: max(1, barWidth - 1)
+                                        )
+                                        .rotationEffect(.degrees(-90))
+                                        .frame(
+                                            width: max(1, barWidth - 1),
+                                            height: barHeight
+                                        )
+                                }
                             }
+                            .frame(
+                                width: max(1, barWidth - 1),
+                                height: barHeight,
+                                alignment: .bottom
+                            )
                         }
                     }
-                    .frame(width: barWidth, height: height, alignment: .bottom)
+                    .frame(width: barWidth, height: availableHeight, alignment: .bottom)
                     .contentShape(Rectangle())
                     .help(amount > 0 ? tooltipText(type: type, items: itemsOfType, total: amount) : "")
                 }

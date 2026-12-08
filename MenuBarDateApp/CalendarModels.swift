@@ -297,64 +297,77 @@ final class ExpenseTagStore: ObservableObject {
         save()
     }
     
-    /// Xoá tag cũ nếu không còn được sử dụng trong bất kỳ khoản chi nào
-    /// thuộc cùng loại chi tiêu. Tag vẫn được giữ nếu còn ít nhất một khoản
-    /// chi khác đang sử dụng (so sánh phân biệt chữ hoa/chữ thường).
+    /// Xoá các tag ứng viên nếu không còn được sử dụng trong khoản chi nào
+    /// thuộc cùng loại chi tiêu. Chỉ theo dõi các tag bị ảnh hưởng và dừng quét
+    /// ngay khi đã tìm thấy tất cả tag ứng viên còn được sử dụng.
     func removeTagsIfUnused(
         _ candidates: [String],
         for type: ExpenseType,
         in allExpenses: [String: [ExpenseItem]]
     ) {
-        guard !candidates.isEmpty else { return }
-
         let candidateSet = Set(candidates)
+        guard !candidateSet.isEmpty else { return }
 
-        let tagsStillInUse = Set(
-            allExpenses.values
-                .flatMap { $0 }
-                .filter { $0.type == type }
-                .flatMap { Self.splitTags($0.note ?? "") }
-        )
+        var stillInUse = Set<String>()
 
-        let tagsToRemove = candidateSet.subtracting(tagsStillInUse)
+        // Không tạo Set chứa toàn bộ tag trong ứng dụng; chỉ tìm các tag ứng viên.
+        // Có thể dừng sớm nếu tất cả tag ứng viên đều vẫn còn được sử dụng.
+        for items in allExpenses.values {
+            for item in items where item.type == type {
+                for tag in Self.splitTags(item.note ?? "") where candidateSet.contains(tag) {
+                    stillInUse.insert(tag)
+                }
+            }
+
+            if stillInUse.count == candidateSet.count {
+                return
+            }
+        }
+
+        let tagsToRemove = candidateSet.subtracting(stillInUse)
         guard !tagsToRemove.isEmpty else { return }
 
         let current = tagsByType[type.rawValue] ?? []
         let updated = current.filter { !tagsToRemove.contains($0) }
         guard updated.count != current.count else { return }
 
-        tagsByType[type.rawValue] = updated
+        if updated.isEmpty {
+            tagsByType.removeValue(forKey: type.rawValue)
+        } else {
+            tagsByType[type.rawValue] = updated
+        }
         save()
     }
 
     /// Đồng bộ danh sách tag với dữ liệu chi tiêu hiện tại.
-    /// Tag không còn xuất hiện trong bất kỳ khoản chi nào sẽ bị xoá khỏi
-    /// UserDefaults, vì vậy không thể tự quay lại trong auto suggest.
+    /// Dùng Set để loại trùng trong một lượt duyệt, sau đó chỉ sắp xếp một lần.
+    /// Tag không còn xuất hiện trong khoản chi nào sẽ bị xoá khỏi UserDefaults.
     func seedFromExpenses(_ all: [String: [ExpenseItem]]) {
-        var rebuilt: [String: [String]] = [:]
+        var tagsByTypeSets: [String: Set<String>] = [:]
 
         for items in all.values {
             for item in items {
                 let parts = Self.splitTags(item.note ?? "")
                 guard !parts.isEmpty else { continue }
 
-                var list = rebuilt[item.type.rawValue] ?? []
-                for part in parts where !list.contains(part) {
-                    list.append(part)
-                }
-                rebuilt[item.type.rawValue] = list
+                var typeTags = tagsByTypeSets[item.type.rawValue, default: []]
+                typeTags.formUnion(parts)
+                tagsByTypeSets[item.type.rawValue] = typeTags
             }
         }
 
-        for key in rebuilt.keys {
-            rebuilt[key]?.sort { $0.localizedCompare($1) == .orderedAscending }
+        var rebuilt: [String: [String]] = [:]
+        for (typeKey, tagSet) in tagsByTypeSets {
+            rebuilt[typeKey] = tagSet.sorted {
+                $0.localizedCompare($1) == .orderedAscending
+            }
         }
 
         guard rebuilt != tagsByType else { return }
         tagsByType = rebuilt
         save()
     }
-    
+
     private func load() {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
               let dict = try? JSONDecoder().decode([String: [String]].self, from: data) else {

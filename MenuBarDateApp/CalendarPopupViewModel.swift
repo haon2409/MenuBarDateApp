@@ -941,6 +941,7 @@ final class CalendarPopupViewModel: ObservableObject {
               let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode([String: [ExpenseItem]].self, from: data) else {
             allExpenses = [:]
+            ExpenseTagStore.shared.seedFromExpenses([:])
             return
         }
         allExpenses = decoded

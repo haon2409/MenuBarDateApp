@@ -327,27 +327,32 @@ final class ExpenseTagStore: ObservableObject {
         save()
     }
 
-    /// Seed tự động từ toàn bộ chi tiêu hiện có (tách theo dấu phẩy, chỉ thêm, không xoá tag cũ).
+    /// Đồng bộ danh sách tag với dữ liệu chi tiêu hiện tại.
+    /// Tag không còn xuất hiện trong bất kỳ khoản chi nào sẽ bị xoá khỏi
+    /// UserDefaults, vì vậy không thể tự quay lại trong auto suggest.
     func seedFromExpenses(_ all: [String: [ExpenseItem]]) {
-        var changed = false
-        for (_, items) in all {
+        var rebuilt: [String: [String]] = [:]
+
+        for items in all.values {
             for item in items {
-                guard let note = item.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty else { continue }
-                let parts = Self.splitTags(note)
-                var list = tagsByType[item.type.rawValue] ?? []
-                for part in parts {
-                    if !list.contains(part) {
-                        list.append(part)
-                        changed = true
-                    }
+                let parts = Self.splitTags(item.note ?? "")
+                guard !parts.isEmpty else { continue }
+
+                var list = rebuilt[item.type.rawValue] ?? []
+                for part in parts where !list.contains(part) {
+                    list.append(part)
                 }
-                if changed {
-                    list.sort { $0.localizedCompare($1) == .orderedAscending }
-                    tagsByType[item.type.rawValue] = list
-                }
+                rebuilt[item.type.rawValue] = list
             }
         }
-        if changed { save() }
+
+        for key in rebuilt.keys {
+            rebuilt[key]?.sort { $0.localizedCompare($1) == .orderedAscending }
+        }
+
+        guard rebuilt != tagsByType else { return }
+        tagsByType = rebuilt
+        save()
     }
     
     private func load() {
